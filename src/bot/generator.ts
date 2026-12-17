@@ -31,14 +31,21 @@ export interface GeneratedCandidate {
   score: number;
 }
 
-export async function generateCandidates(
+function resolveCategory(categoryInput?: string): CategoryKey {
+  if (categoryInput && isCategory(categoryInput)) {
+    return categoryInput;
+  }
+  const keys = Object.keys(CATEGORIES) as CategoryKey[];
+  return keys[0];
+}
+
+export function generateCandidates(
   rawSeed: string,
   categoryInput?: string,
   count = 20
-): Promise<GeneratedCandidate[]> {
+): GeneratedCandidate[] {
   const seed = cleanSeed(rawSeed) || "user";
-  const category: CategoryKey =
-    categoryInput && isCategory(categoryInput) ? categoryInput : "general";
+  const category = resolveCategory(categoryInput);
 
   const prefixes = ["neo", "pro", "x", "go", "get", "top"];
   const suffixes = ["hq", "app", "lab", "hub", "vip", "pro", "zone", "io"];
