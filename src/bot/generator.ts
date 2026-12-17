@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { payments, searches } from "@/db/schema";
@@ -24,13 +23,6 @@ export function cleanSeed(seed: string): string {
     .replace(/[^a-z0-9_а-яё]/gi, "");
 }
 
-export interface GeneratedCandidate {
-  id: string;
-  handle: string;
-  category: CategoryKey;
-  score: number;
-}
-
 function resolveCategory(categoryInput?: string): CategoryKey {
   if (categoryInput && isCategory(categoryInput)) {
     return categoryInput;
@@ -43,43 +35,38 @@ export function generateCandidates(
   rawSeed: string,
   categoryInput?: string,
   count = 20
-): GeneratedCandidate[] {
+): string[] {
   const seed = cleanSeed(rawSeed) || "user";
-  const category = resolveCategory(categoryInput);
+  resolveCategory(categoryInput);
 
   const prefixes = ["neo", "pro", "x", "go", "get", "top"];
   const suffixes = ["hq", "app", "lab", "hub", "vip", "pro", "zone", "io"];
   const maxItems = Math.max(1, Math.min(count, 500));
-  const result: GeneratedCandidate[] = [];
+  const result: string[] = [];
   const seen = new Set<string>();
 
-  const addHandle = (candidate: string, baseScore: number) => {
+  const addHandle = (candidate: string) => {
     const cleaned = candidate.replace(/[^a-z0-9_]/gi, "").toLowerCase();
     if (!isValidUsername(cleaned) || seen.has(cleaned)) return;
     seen.add(cleaned);
-    result.push({
-      id: randomUUID(),
-      handle: cleaned,
-      category,
-      score: Math.min(100, Math.max(1, baseScore)),
-    });
+    result.push(cleaned);
   };
 
-  addHandle(seed, 95);
+  addHandle(seed);
 
   for (let i = 0; i < prefixes.length && result.length < maxItems; i++) {
-    addHandle(`${prefixes[i]}_${seed}`, 88 - i * 2);
-    addHandle(`${prefixes[i]}${seed}`, 85 - i * 2);
+    addHandle(`${prefixes[i]}_${seed}`);
+    addHandle(`${prefixes[i]}${seed}`);
   }
 
   for (let i = 0; i < suffixes.length && result.length < maxItems; i++) {
-    addHandle(`${seed}_${suffixes[i]}`, 86 - i * 2);
-    addHandle(`${seed}${suffixes[i]}`, 83 - i * 2);
+    addHandle(`${seed}_${suffixes[i]}`);
+    addHandle(`${seed}${suffixes[i]}`);
   }
 
   let num = 1;
   while (result.length < maxItems && num <= 500) {
-    addHandle(`${seed}${num}`, 75);
+    addHandle(`${seed}${num}`);
     num += 1;
   }
 
