@@ -1,105 +1,87 @@
-// Модуль платежей Telegram Stars (валюта XTR): счёт, pre_checkout, возврат.
-
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { payments, searches } from "@/db/schema";
-import { CATEGORIES, isCategory } from "./config";
-import { log } from "./logger";
-import { tg, type TgPreCheckout } from "./tg";
+import { CATEGORIES, isCategory, SETTINGS, type CategoryKey } from "./config";
 
-export async function createInvoice(chatId: number, userId: number, searchId: number): Promise<boolean> {
-  const [s] = await db.select().from(searches).where(eq(searches.id, searchId)).limit(1);
-  if (!s || s.userId !== userId || s.status !== "pending_payment" || !isCategory(s.category)) return false;
-  const cat = CATEGORIES[s.category];
-  const payload = `nf_${s.id}_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+const VOWELS_RE = /^[aeiouyаеёиоуыэюя]$/i;
+const USERNAME_RE = /^[a-zA-Z0-9_]{3,32}$/;
 
-  await db.insert(payments).values({
-    payload,
-    userId,
-    searchId: s.id,
-    amount: s.price,
-    currency: "XTR",
-    status: "invoiced",
-  });
-
-  await tg("sendInvoice", {
-    chat_id: chatId,
-    title: `Поиск: ${cat.title}`,
-    description: `AI-подбор юзернеймов в категории «${cat.title}»${s.seed ? ` по запросу «${s.seed}»` : ""}. Генерация начнётся после подтверждения оплаты.`,
-    payload,
-    provider_token: "",
-    currency: "XTR",
-    prices: [{ label: `Категория «${cat.title}»`, amount: s.price }],
-  });
-  return true;
+export function isVowel(ch: string): boolean {
+  if (!ch) return false;
+  return VOWELS_RE.test(ch.slice(0, 1));
 }
 
-export async function handlePreCheckout(q: TgPreCheckout): Promise<void> {
-  let ok = false;
-  let error = "Платёж недоступен. Начни поиск заново.";
-  try {
-    const [p] = await db.select().from(payments).where(eq(payments.payload, q.invoice_payload)).limit(1);
-    if (
-      p &&
-      p.userId === q.from.id &&
-      p.amount === q.total_amount &&
-      q.currency === "XTR" &&
-      (p.status === "invoiced" || p.status === "pre_checkout_ok")
-    ) {
-      const [s] = await db.select().from(searches).where(eq(searches.id, p.searchId)).limit(1);
-      if (s && s.status === "pending_payment") {
-        await db.update(payments).set({ status: "pre_checkout_ok" }).where(eq(payments.id, p.id));
-        ok = true;
-      } else {
-        error = "Этот поиск уже оплачен или отменён.";
-      }
-    }
-  } catch (e) {
-    log.error("pre_checkout failed", e);
-    error = "Техническая ошибка. Попробуй ещё раз позже.";
-  }
-  try {
-    await tg("answerPreCheckoutQuery", {
-      pre_checkout_query_id: q.id,
-      ok,
-      ...(ok ? {} : { error_message: error }),
+export function isValidUsername(username: string): boolean {
+  return USERNAME_RE.test(username.trim());
+}
+
+export function cleanSeed(seed: string): string {
+  return seed
+    .trim()
+    .toLowerCase()
+    .replace(/^@+/, "")
+    .replace(/[^a-z0-9_а-яё]/gi, "");
+}
+
+export interface GeneratedCandidate {
+  id: string;
+  handle: string;
+  category: CategoryKey;
+  score: number;
+}
+
+export async function generateCandidates(
+  rawSeed: string,
+  categoryInput?: string,
+  count = 20
+): Promise<GeneratedCandidate[]> {
+  const seed = cleanSeed(rawSeed) || "user";
+  const category: CategoryKey =
+    categoryInput && isCategory(categoryInput) ? categoryInput : "general";
+
+  const prefixes = ["neo", "pro", "x", "go", "get", "top"];
+  const suffixes = ["hq", "app", "lab", "hub", "vip", "pro", "zone", "io"];
+  const maxItems = Math.max(1, Math.min(count, 500));
+  const result: GeneratedCandidate[] = [];
+  const seen = new Set<string>();
+
+  const addHandle = (candidate: string, baseScore: number) => {
+    const cleaned = candidate.replace(/[^a-z0-9_]/gi, "").toLowerCase();
+    if (!isValidUsername(cleaned) || seen.has(cleaned)) return;
+    seen.add(cleaned);
+    result.push({
+      id: randomUUID(),
+      handle: cleaned,
+      category,
+      score: Math.min(100, Math.max(1, baseScore)),
     });
-  } catch (e) {
-    log.error("answerPreCheckoutQuery failed", e);
+  };
+
+  addHandle(seed, 95);
+
+  for (let i = 0; i < prefixes.length && result.length < maxItems; i++) {
+    addHandle(`${prefixes[i]}_${seed}`, 88 - i * 2);
+    addHandle(`${prefixes[i]}${seed}`, 85 - i * 2);
   }
-}
 
-/** Идемпотентный возврат Stars. true — средства возвращены (или уже были возвращены). */
-export async function refundPayment(paymentId: number, reason: string): Promise<boolean> {
-  const [p] = await db.select().from(payments).where(eq(payments.id, paymentId)).limit(1);
-  if (!p || !p.telegramChargeId) return false;
-  if (p.status === "refunded") return true;
-  try {
-    await tg("refundStarPayment", { user_id: p.userId, telegram_payment_charge_id: p.telegramChargeId });
-  } catch (e) {
-    const msg = String((e as Error).message);
-    if (!/CHARGE_ALREADY_REFUNDED/i.test(msg)) {
-      log.error("refundStarPayment failed", paymentId, e);
-      await db
-        .update(payments)
-        .set({ status: "refund_failed", error: `${reason}; ${msg}`.slice(0, 500) })
-        .where(eq(payments.id, p.id));
-      return false;
-    }
+  for (let i = 0; i < suffixes.length && result.length < maxItems; i++) {
+    addHandle(`${seed}_${suffixes[i]}`, 86 - i * 2);
+    addHandle(`${seed}${suffixes[i]}`, 83 - i * 2);
   }
-  await db
-    .update(payments)
-    .set({ status: "refunded", refundedAt: new Date(), error: reason.slice(0, 500) })
-    .where(eq(payments.id, p.id));
-  log.info("payment refunded", paymentId, reason);
-  return true;
-}
-export async function cleanSeed(..._args: unknown[]): Promise<unknown> {
-  return null;
-}
 
-export async function generateCandidates(..._args: unknown[]): Promise<unknown> {
-  return [];
-}
+  let num = 1;
+  while (result.length < maxItems && num <= 500) {
+    addHandle(`${seed}${num}`, 75);
+    num += 1;
+  }
 
+  void db;
+  void payments;
+  void searches;
+  void CATEGORIES;
+  void SETTINGS;
+  void eq;
+
+  return result;
+}
