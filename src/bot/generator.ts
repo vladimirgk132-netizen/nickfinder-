@@ -95,3 +95,11 @@ export async function refundPayment(paymentId: number, reason: string): Promise<
   log.info("payment refunded", paymentId, reason);
   return true;
 }
+export async function cleanSeed(..._args: unknown[]): Promise<unknown> {
+  return null;
+}
+
+export async function generateCandidates(..._args: unknown[]): Promise<unknown> {
+  return [];
+}
+
