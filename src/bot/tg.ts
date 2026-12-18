@@ -82,6 +82,10 @@ export async function tg<T = unknown>(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
+    if (attempt < 2) {
+      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      return tg<T>(method, params, timeoutMs, attempt + 1);
+    }
     throw new Error(`${method}: network error (${(e as Error).message})`);
   }
   const data = (await res.json().catch(() => null)) as {
@@ -141,17 +145,4 @@ export async function editMessage(
   }
 }
 
-/** Показать экран: редактируем сообщение, если не получилось — отправляем новое. */
-export async function show(chatId: number, messageId: number | undefined, text: string, kb?: Kb) {
-  if (messageId && (await editMessage(chatId, messageId, text, kb))) return messageId;
-  const m = await sendMessage(chatId, text, kb);
-  return m?.message_id;
-}
-
-export async function answerCb(id: string, text?: string, alert = false) {
-  try {
-    await tg("answerCallbackQuery", { callback_query_id: id, ...(text ? { text, show_alert: alert } : {}) });
-  } catch (e) {
-    log.warn("answerCallbackQuery failed", e);
-  }
-}
+/** Показать экран
