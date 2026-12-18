@@ -146,3 +146,17 @@ export async function editMessage(
 }
 
 /** Показать экран
+/** Показать экран: редактируем сообщение, если не получилось — отправляем новое. */
+export async function show(chatId: number, messageId: number | undefined, text: string, kb?: Kb) {
+  if (messageId && (await editMessage(chatId, messageId, text, kb))) return messageId;
+  const m = await sendMessage(chatId, text, kb);
+  return m?.message_id;
+}
+
+export async function answerCb(id: string, text?: string, alert = false) {
+  try {
+    await tg("answerCallbackQuery", { callback_query_id: id, ...(text ? { text, show_alert: alert } : {}) });
+  } catch (e) {
+    log.warn("answerCallbackQuery failed", e);
+  }
+}
